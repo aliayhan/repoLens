@@ -70,7 +70,7 @@ curl -s -X POST http://localhost:8000/query \
 ```
 
 Each answer block carries its own `provenance_class` and `confidence`. Every claim
-traces back to a source artifact and file path. No hallucinated summaries.
+traces back to a source artifact and file path. Evidence-backed summaries with explicit provenance and monitored hallucination risk.
 
 ---
 
