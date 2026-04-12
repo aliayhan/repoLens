@@ -1,0 +1,30 @@
+repoLens — Semantic Context Server
+Copyright 2026 Ali Ayhan
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+---
+
+Third-party software included in this repository:
+
+=============================================================================
+paperless-ngx
+=============================================================================
+
+Location:  tests/testbed/paperless-ngx/
+Purpose:   Snapshotted reference repository used as a build and test testbed.
+           repoLens has no runtime dependency on paperless-ngx. The snapshot
+           is included solely to provide a real-world, reproducible input for
+           the build pipeline and test suite.
+
+Source:    https://github.com/paperless-ngx/paperless-ngx
+License:   GNU General Public License v3.0 (GPL-3.0)
+           Full license text: tests/testbed/paperless-ngx/LICENSE
+
+The paperless-ngx source code is redistributed here in unmodified form,
+as permitted under the terms of the GPL-3.0. All copyright and license
+notices are preserved.
