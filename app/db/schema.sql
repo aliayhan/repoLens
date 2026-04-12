@@ -1,0 +1,73 @@
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+
+CREATE TABLE IF NOT EXISTS build_runs (
+    id          UUID        PRIMARY KEY DEFAULT uuid_generate_v4(),
+    status      VARCHAR(20) NOT NULL DEFAULT 'running',
+    repo_path   TEXT,
+    started_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    completed_at TIMESTAMPTZ,
+    error       TEXT,
+    stats       JSONB NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS evidence_chunks (
+    id               UUID        PRIMARY KEY DEFAULT uuid_generate_v4(),
+    build_run_id     UUID        REFERENCES build_runs(id),
+    source_type      VARCHAR(10) NOT NULL CHECK (source_type IN ('code', 'doc', 'config')),
+    provenance_class VARCHAR(30) NOT NULL,
+    path             TEXT        NOT NULL,
+    symbol           TEXT,
+    line_start       INTEGER,
+    line_end         INTEGER,
+    content          TEXT        NOT NULL,
+    embedding        vector(1536),
+    metadata         JSONB       NOT NULL DEFAULT '{}',
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS artifacts (
+    id               UUID        PRIMARY KEY DEFAULT uuid_generate_v4(),
+    artifact_id      TEXT        UNIQUE NOT NULL,
+    artifact_type    VARCHAR(20) NOT NULL CHECK (artifact_type IN ('FEATURE', 'ARCHITECTURE', 'FLOW', 'REPO_SUMMARY')),
+    title            TEXT        NOT NULL,
+    summary          TEXT        NOT NULL,
+    provenance_class VARCHAR(30) NOT NULL,
+    confidence       INTEGER     NOT NULL CHECK (confidence >= 0 AND confidence <= 100),
+    evidence_links   JSONB       NOT NULL DEFAULT '[]',
+    tags             TEXT[]      NOT NULL DEFAULT '{}',
+    raw_json         JSONB       NOT NULL,
+    build_run_id     UUID        REFERENCES build_runs(id),
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS artifact_embeddings (
+    id           UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    artifact_id  TEXT NOT NULL REFERENCES artifacts(artifact_id) ON DELETE CASCADE,
+    embedding    vector(1536),
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS rejected_artifacts (
+    id                   UUID        PRIMARY KEY DEFAULT uuid_generate_v4(),
+    build_run_id         UUID        REFERENCES build_runs(id),
+    target_artifact_type VARCHAR(20),
+    target_concept       TEXT,
+    attempted_output     TEXT,
+    validation_error     TEXT        NOT NULL,
+    retry_count          INTEGER     NOT NULL DEFAULT 0,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- HNSW indexes work well even with small datasets (unlike ivfflat)
+CREATE INDEX IF NOT EXISTS idx_evidence_embedding
+    ON evidence_chunks USING hnsw (embedding vector_cosine_ops);
+
+CREATE INDEX IF NOT EXISTS idx_artifact_embedding
+    ON artifact_embeddings USING hnsw (embedding vector_cosine_ops);
+
+CREATE INDEX IF NOT EXISTS idx_artifacts_type
+    ON artifacts (artifact_type);
+
+CREATE INDEX IF NOT EXISTS idx_evidence_source
+    ON evidence_chunks (source_type);

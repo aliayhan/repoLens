@@ -1,0 +1,48 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.13.12, pytest-9.0.3, pluggy-1.6.0 -- /Users/alpha/Projects/repoLens/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/alpha/Projects/repoLens
+configfile: pyproject.toml
+plugins: asyncio-1.3.0, bdd-8.1.0, anyio-4.13.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 49 items / 18 deselected / 31 selected
+
+tests/e2e/get_repository_artifact/test_api.py::test_feature_artifacts_cover_expected_domain_concepts[search, auto-completion, index, query, tantivy-60-80] PASSED [  3%]
+tests/e2e/get_repository_artifact/test_api.py::test_feature_artifacts_cover_expected_domain_concepts[email, import, attachment, account, rule-60-80] PASSED [  6%]
+tests/e2e/get_repository_artifact/test_api.py::test_feature_artifacts_cover_expected_domain_concepts[permission, user, access, role-60-75] PASSED [  9%]
+tests/e2e/get_repository_artifact/test_api.py::test_feature_artifacts_cover_expected_domain_concepts[workflow, trigger, action, document-60-75] PASSED [ 12%]
+tests/e2e/get_repository_artifact/test_api.py::test_architecture_artifacts_describe_structural_components[celery, task, queue, worker-50-1] PASSED [ 16%]
+tests/e2e/get_repository_artifact/test_api.py::test_architecture_artifacts_describe_structural_components[consumer, document, consumption-50-1] PASSED [ 19%]
+tests/e2e/get_repository_artifact/test_api.py::test_architecture_artifacts_describe_structural_components[api, endpoint, authentication-50-1] PASSED [ 22%]
+tests/e2e/get_repository_artifact/test_api.py::test_architecture_artifacts_describe_structural_components[database, postgresql, mariadb-50-1] PASSED [ 25%]
+tests/e2e/get_repository_artifact/test_api.py::test_flow_artifacts_trace_processing_endtoend[document, consume, process-50-60] PASSED [ 29%]
+tests/e2e/get_repository_artifact/test_api.py::test_flow_artifacts_trace_processing_endtoend[email, import, process, attachment-50-60] PASSED [ 32%]
+tests/e2e/get_repository_artifact/test_api.py::test_flow_artifacts_trace_processing_endtoend[workflow, trigger, action-50-60] PASSED [ 35%]
+tests/e2e/get_repository_artifact/test_api.py::test_repo_summary_captures_the_project_domain_accurately PASSED [ 38%]
+tests/e2e/get_repository_artifact/test_mcp.py::test_get_known_artifact_returns_ok PASSED [ 41%]
+tests/e2e/get_repository_artifact/test_mcp.py::test_get_artifact_returns_full_fields PASSED [ 45%]
+tests/e2e/get_repository_artifact/test_mcp.py::test_get_repo_summary_accessible PASSED [ 48%]
+tests/e2e/get_repository_artifact/test_mcp.py::test_get_feature_artifact_has_evidence_links PASSED [ 51%]
+tests/e2e/get_repository_artifact/test_mcp.py::test_get_nonexistent_artifact_returns_not_found PASSED [ 54%]
+tests/e2e/get_repository_artifact/test_mcp.py::test_get_confidence_in_valid_range PASSED [ 58%]
+tests/e2e/list_repository_artifacts/test_api.py::test_catalog_contains_all_required_artifact_types PASSED [ 61%]
+tests/e2e/list_repository_artifacts/test_api.py::test_every_catalog_entry_has_required_metadata_fields PASSED [ 64%]
+tests/e2e/list_repository_artifacts/test_api.py::test_filtering_by_feature_type_returns_only_feature_artifacts PASSED [ 67%]
+tests/e2e/list_repository_artifacts/test_api.py::test_filtering_by_architecture_type_returns_only_architecture_artifacts PASSED [ 70%]
+tests/e2e/list_repository_artifacts/test_api.py::test_default_listing_excludes_the_repo_summary PASSED [ 74%]
+tests/e2e/list_repository_artifacts/test_api.py::test_repository_summary_is_accessible_by_direct_id PASSED [ 77%]
+tests/e2e/list_repository_artifacts/test_mcp.py::test_list_all_artifacts_returns_ok PASSED [ 80%]
+tests/e2e/list_repository_artifacts/test_mcp.py::test_list_artifacts_have_required_fields PASSED [ 83%]
+tests/e2e/list_repository_artifacts/test_mcp.py::test_list_artifacts_excludes_repo_summary_by_default PASSED [ 87%]
+tests/e2e/list_repository_artifacts/test_mcp.py::test_filter_by_feature_type PASSED [ 90%]
+tests/e2e/list_repository_artifacts/test_mcp.py::test_filter_by_architecture_type PASSED [ 93%]
+tests/e2e/list_repository_artifacts/test_mcp.py::test_limit_parameter_is_respected PASSED [ 96%]
+tests/e2e/list_repository_artifacts/test_mcp.py::test_confidence_values_in_valid_range PASSED [100%]
+
+=============================== warnings summary ===============================
+.venv/lib/python3.13/site-packages/gherkin/gherkin_line.py:79: 18 warnings
+  /Users/alpha/Projects/repoLens/.venv/lib/python3.13/site-packages/gherkin/gherkin_line.py:79: DeprecationWarning: 'maxsplit' is passed as positional argument
+    uncommented_line = re.split(r"\s#", self._trimmed_line_text.strip(), 2)[0]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================ 31 passed, 18 deselected, 18 warnings in 0.45s ================

@@ -1,0 +1,114 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.13.12, pytest-9.0.3, pluggy-1.6.0 -- /Users/alpha/Projects/repoLens/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/alpha/Projects/repoLens
+configfile: pyproject.toml
+plugins: asyncio-1.3.0, bdd-8.1.0, anyio-4.13.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 49 items
+
+tests/e2e/complex_flow_evaluation/test_offline_benchmark.py::test_document_consumption_pipeline__retrieval_quality PASSED [  2%]
+tests/e2e/complex_flow_evaluation/test_offline_benchmark.py::test_document_consumption_pipeline__answer_quality FAILED [  4%]
+tests/e2e/complex_flow_evaluation/test_offline_benchmark.py::test_email_import_flow__retrieval_quality PASSED [  6%]
+tests/e2e/complex_flow_evaluation/test_offline_benchmark.py::test_email_import_flow__answer_quality PASSED [  8%]
+tests/e2e/get_repository_artifact/test_api.py::test_feature_artifacts_cover_expected_domain_concepts[search, auto-completion, index, query, tantivy-60-80] PASSED [ 10%]
+tests/e2e/get_repository_artifact/test_api.py::test_feature_artifacts_cover_expected_domain_concepts[email, import, attachment, account, rule-60-80] PASSED [ 12%]
+tests/e2e/get_repository_artifact/test_api.py::test_feature_artifacts_cover_expected_domain_concepts[permission, user, access, role-60-75] PASSED [ 14%]
+tests/e2e/get_repository_artifact/test_api.py::test_feature_artifacts_cover_expected_domain_concepts[workflow, trigger, action, document-60-75] PASSED [ 16%]
+tests/e2e/get_repository_artifact/test_api.py::test_architecture_artifacts_describe_structural_components[celery, task, queue, worker-50-1] PASSED [ 18%]
+tests/e2e/get_repository_artifact/test_api.py::test_architecture_artifacts_describe_structural_components[consumer, document, consumption-50-1] PASSED [ 20%]
+tests/e2e/get_repository_artifact/test_api.py::test_architecture_artifacts_describe_structural_components[api, endpoint, authentication-50-1] PASSED [ 22%]
+tests/e2e/get_repository_artifact/test_api.py::test_architecture_artifacts_describe_structural_components[database, postgresql, mariadb-50-1] PASSED [ 24%]
+tests/e2e/get_repository_artifact/test_api.py::test_flow_artifacts_trace_processing_endtoend[document, consume, process-50-60] PASSED [ 26%]
+tests/e2e/get_repository_artifact/test_api.py::test_flow_artifacts_trace_processing_endtoend[email, import, process, attachment-50-60] PASSED [ 28%]
+tests/e2e/get_repository_artifact/test_api.py::test_flow_artifacts_trace_processing_endtoend[workflow, trigger, action-50-60] PASSED [ 30%]
+tests/e2e/get_repository_artifact/test_api.py::test_repo_summary_captures_the_project_domain_accurately PASSED [ 32%]
+tests/e2e/get_repository_artifact/test_mcp.py::test_get_known_artifact_returns_ok PASSED [ 34%]
+tests/e2e/get_repository_artifact/test_mcp.py::test_get_artifact_returns_full_fields PASSED [ 36%]
+tests/e2e/get_repository_artifact/test_mcp.py::test_get_repo_summary_accessible PASSED [ 38%]
+tests/e2e/get_repository_artifact/test_mcp.py::test_get_feature_artifact_has_evidence_links PASSED [ 40%]
+tests/e2e/get_repository_artifact/test_mcp.py::test_get_nonexistent_artifact_returns_not_found PASSED [ 42%]
+tests/e2e/get_repository_artifact/test_mcp.py::test_get_confidence_in_valid_range PASSED [ 44%]
+tests/e2e/list_repository_artifacts/test_api.py::test_catalog_contains_all_required_artifact_types PASSED [ 46%]
+tests/e2e/list_repository_artifacts/test_api.py::test_every_catalog_entry_has_required_metadata_fields PASSED [ 48%]
+tests/e2e/list_repository_artifacts/test_api.py::test_filtering_by_feature_type_returns_only_feature_artifacts PASSED [ 51%]
+tests/e2e/list_repository_artifacts/test_api.py::test_filtering_by_architecture_type_returns_only_architecture_artifacts PASSED [ 53%]
+tests/e2e/list_repository_artifacts/test_api.py::test_default_listing_excludes_the_repo_summary PASSED [ 55%]
+tests/e2e/list_repository_artifacts/test_api.py::test_repository_summary_is_accessible_by_direct_id PASSED [ 57%]
+tests/e2e/list_repository_artifacts/test_mcp.py::test_list_all_artifacts_returns_ok PASSED [ 59%]
+tests/e2e/list_repository_artifacts/test_mcp.py::test_list_artifacts_have_required_fields PASSED [ 61%]
+tests/e2e/list_repository_artifacts/test_mcp.py::test_list_artifacts_excludes_repo_summary_by_default PASSED [ 63%]
+tests/e2e/list_repository_artifacts/test_mcp.py::test_filter_by_feature_type PASSED [ 65%]
+tests/e2e/list_repository_artifacts/test_mcp.py::test_filter_by_architecture_type PASSED [ 67%]
+tests/e2e/list_repository_artifacts/test_mcp.py::test_limit_parameter_is_respected PASSED [ 69%]
+tests/e2e/list_repository_artifacts/test_mcp.py::test_confidence_values_in_valid_range PASSED [ 71%]
+tests/e2e/query_repository_context/test_api.py::test_asking_about_document_ingestion_returns_a_grounded_answer PASSED [ 73%]
+tests/e2e/query_repository_context/test_api.py::test_asking_about_email_import_returns_emailspecific_knowledge PASSED [ 75%]
+tests/e2e/query_repository_context/test_api.py::test_asking_about_search_returns_searchfocused_knowledge PASSED [ 77%]
+tests/e2e/query_repository_context/test_api.py::test_asking_about_access_control_returns_permissions_knowledge PASSED [ 79%]
+tests/e2e/query_repository_context/test_api.py::test_asking_about_workflows_returns_workflowspecific_knowledge PASSED [ 81%]
+tests/e2e/query_repository_context/test_api.py::test_query_response_always_includes_followup_suggestions PASSED [ 83%]
+tests/e2e/query_repository_context/test_mcp.py::test_query_returns_ok_status PASSED [ 85%]
+tests/e2e/query_repository_context/test_mcp.py::test_query_returns_answer_blocks PASSED [ 87%]
+tests/e2e/query_repository_context/test_mcp.py::test_query_answer_blocks_have_confidence PASSED [ 89%]
+tests/e2e/query_repository_context/test_mcp.py::test_query_includes_used_artifacts PASSED [ 91%]
+tests/e2e/query_repository_context/test_mcp.py::test_query_includes_suggested_follow_ups PASSED [ 93%]
+tests/e2e/query_repository_context/test_mcp.py::test_brief_depth_returns_fewer_artifacts_than_expanded PASSED [ 95%]
+tests/e2e/query_repository_context/test_mcp.py::test_artifact_types_filter_constrains_retrieval PASSED [ 97%]
+tests/e2e/query_repository_context/test_mcp.py::test_query_about_email_covers_email_concepts PASSED [100%]
+
+=================================== FAILURES ===================================
+______________ test_document_consumption_pipeline__answer_quality ______________
+
+fixturefunc = <function then_judge_factual_accuracy at 0x10359d6c0>
+request = <FixtureRequest for <Function test_document_consumption_pipeline__answer_quality>>
+kwargs = {'context': {'answer_text': 'The document consumption pipeline in Paperless-ngX begins with the detection of new docum...pipeline in paperless-ngx, from when a file enters the system to when it is stored and indexed.', ...}, 'min_score': 3}
+
+    def call_fixture_func(
+        fixturefunc: _FixtureFunc[FixtureValue], request: FixtureRequest, kwargs
+    ) -> FixtureValue:
+        if inspect.isgeneratorfunction(fixturefunc):
+            fixturefunc = cast(Callable[..., Generator[FixtureValue]], fixturefunc)
+            generator = fixturefunc(**kwargs)
+            try:
+                fixture_result = next(generator)
+            except StopIteration:
+                raise ValueError(f"{request.fixturename} did not yield a value") from None
+            finalizer = functools.partial(_teardown_yield_fixture, fixturefunc, generator)
+            request.addfinalizer(finalizer)
+        else:
+            fixturefunc = cast(Callable[..., FixtureValue], fixturefunc)
+>           fixture_result = fixturefunc(**kwargs)
+                             ^^^^^^^^^^^^^^^^^^^^^
+
+.venv/lib/python3.13/site-packages/_pytest/fixtures.py:915: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+min_score = 3
+context = {'answer_text': 'The document consumption pipeline in Paperless-ngX begins with the detection of new documents in the ...ment consumption pipeline in paperless-ngx, from when a file enters the system to when it is stored and indexed.', ...}
+
+    @then(parsers.parse("the LLM judge rates the answer factual accuracy at least {min_score:d} out of 5"))
+    def then_judge_factual_accuracy(min_score: int, context: dict) -> None:
+        result = _ensure_judge_result(context)
+        score = result.get("factual_accuracy", 0)
+>       assert score >= min_score, (
+            f"\n[JUDGE] Factual accuracy {score}/5 < threshold {min_score}/5.\n"
+            f"Judge reasoning: {result.get('reasoning')}\n"
+            f"Full result: {result}"
+        )
+E       AssertionError: 
+E         [JUDGE] Factual accuracy 2/5 < threshold 3/5.
+E         Judge reasoning: The ACTUAL answer lacks specific details about the plugin chain and misrepresents the document processing steps, omitting key components like the `ConsumerPreflightPlugin` and `BarcodePlugin`, and incorrectly generalizing the workflow.
+E         Full result: {'factual_accuracy': 2, 'completeness': 2, 'hallucination_detected': True, 'reasoning': 'The ACTUAL answer lacks specific details about the plugin chain and misrepresents the document processing steps, omitting key components like the `ConsumerPreflightPlugin` and `BarcodePlugin`, and incorrectly generalizing the workflow.'}
+E       assert 2 >= 3
+
+tests/e2e/complex_flow_evaluation/test_offline_benchmark.py:253: AssertionError
+=============================== warnings summary ===============================
+.venv/lib/python3.13/site-packages/gherkin/gherkin_line.py:79: 18 warnings
+  /Users/alpha/Projects/repoLens/.venv/lib/python3.13/site-packages/gherkin/gherkin_line.py:79: DeprecationWarning: 'maxsplit' is passed as positional argument
+    uncommented_line = re.split(r"\s#", self._trimmed_line_text.strip(), 2)[0]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/e2e/complex_flow_evaluation/test_offline_benchmark.py::test_document_consumption_pipeline__answer_quality
+============= 1 failed, 48 passed, 18 warnings in 81.36s (0:01:21) =============
