@@ -14,6 +14,7 @@ from psycopg_pool import AsyncConnectionPool
 from app.build.artifact_builder import build_artifact
 from app.build.planner import plan_artifacts
 from app.build.repo_summary import build_repo_summary
+from app.build.source_evidence.ingestion import ingest_source_code
 from app.code_evidence.extractor import extract_and_store_code_evidence
 from app.code_evidence.scanner import scan_repo
 from app.config import settings as cfg
@@ -78,6 +79,7 @@ async def run_build(repo_path: Path | None = None, docs_path: Path | None = None
         "build_run_id": str(build_run_id),
         "doc_chunks": 0,
         "code_chunks": 0,
+        "source_files": 0,
         "artifacts_built": 0,
         "artifacts_rejected": 0,
         "repo_summary_ok": False,
@@ -95,6 +97,12 @@ async def run_build(repo_path: Path | None = None, docs_path: Path | None = None
         snapshot = scan_repo(repo_path)
         stats["code_chunks"] = await extract_and_store_code_evidence(
             pool, embedding_service, snapshot, build_run_id
+        )
+
+        # Phase A3 — source code evidence (evidence_source_code table)
+        logger.info("Phase A3: source code evidence ingestion")
+        stats["source_files"] = await ingest_source_code(
+            pool, embedding_service, build_run_id, repo_path
         )
 
         # Phase B1 — repo summary

@@ -59,6 +59,34 @@ CREATE TABLE IF NOT EXISTS rejected_artifacts (
     created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS evidence_source_code (
+    id                          UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    build_run_id                UUID         NOT NULL REFERENCES build_runs(id) ON DELETE CASCADE,
+    file_name                   TEXT         NOT NULL,
+    file_suffix                 TEXT,
+    file_full_path              TEXT         NOT NULL,
+    file_size_bytes             INTEGER      NOT NULL,
+    file_checksum               TEXT         NOT NULL,
+    source_code_lines           INTEGER      NOT NULL,
+    source_code                 TEXT         NOT NULL,
+    source_code_type            TEXT         NOT NULL DEFAULT '',
+    source_code_subtype         TEXT         NOT NULL DEFAULT '',
+    source_code_imports         TEXT[]       NOT NULL DEFAULT '{}',
+    source_code_symbols         TEXT[]       NOT NULL DEFAULT '{}',
+    source_code_language        TEXT,
+    model                       TEXT         NOT NULL,
+    model_summary               TEXT         NOT NULL,
+    model_main_responsibilities TEXT[]       NOT NULL DEFAULT '{}',
+    model_keywords              TEXT[]       NOT NULL DEFAULT '{}',
+    embedding_text              TEXT         NOT NULL,
+    embedding                   vector(1536) NOT NULL,
+    created_at                  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    modified_at                 TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    created_by                  TEXT         NOT NULL,
+    modified_by                 TEXT         NOT NULL,
+    UNIQUE (build_run_id, file_full_path)
+);
+
 -- HNSW indexes work well even with small datasets (unlike ivfflat)
 CREATE INDEX IF NOT EXISTS idx_evidence_embedding
     ON evidence_chunks USING hnsw (embedding vector_cosine_ops);
@@ -71,3 +99,32 @@ CREATE INDEX IF NOT EXISTS idx_artifacts_type
 
 CREATE INDEX IF NOT EXISTS idx_evidence_source
     ON evidence_chunks (source_type);
+
+CREATE TABLE IF NOT EXISTS rejected_evidence (
+    id                         UUID         PRIMARY KEY DEFAULT uuid_generate_v4(),
+    build_run_id               UUID         NOT NULL REFERENCES build_runs(id) ON DELETE CASCADE,
+    source_type                TEXT         NOT NULL,
+    rejected_model_output      TEXT         NOT NULL,
+    rejected_reason            TEXT         NOT NULL,
+    rejected_validation_errors TEXT[]       NOT NULL DEFAULT '{}',
+    attempt_count              INTEGER      NOT NULL,
+    file_full_path             TEXT         NOT NULL,
+    file_suffix                TEXT         NOT NULL,
+    file_lines                 INTEGER      NOT NULL,
+    file_size                  INTEGER      NOT NULL,
+    model                      TEXT         NOT NULL,
+    created_at                 TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    modified_at                TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    created_by                 TEXT         NOT NULL,
+    modified_by                TEXT         NOT NULL,
+    UNIQUE (build_run_id, file_full_path)
+);
+
+CREATE INDEX IF NOT EXISTS idx_source_code_embedding
+    ON evidence_source_code USING hnsw (embedding vector_cosine_ops);
+
+CREATE INDEX IF NOT EXISTS idx_source_code_build_run
+    ON evidence_source_code (build_run_id);
+
+CREATE INDEX IF NOT EXISTS idx_source_code_language
+    ON evidence_source_code (source_code_language);
