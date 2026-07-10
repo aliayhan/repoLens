@@ -93,6 +93,7 @@ async def ingest_source_code(
                     file_lines=collected.source_code_lines,
                     file_size=collected.file_size_bytes,
                     model=CLASSIFIER_MODEL,
+                    rejected_model_input=err.model_input,
                     rejected_model_output=err.last_raw_output,
                     rejected_reason=err.rejected_reason,
                     rejected_validation_errors=err.validation_errors,

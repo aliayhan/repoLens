@@ -2,7 +2,7 @@
 Phase C — Artifact Builder pass.
 
 For each ArtifactPlan:
-  1. Retrieve relevant evidence from vector DB
+  1. Retrieve relevant evidence: doc chunks (evidence_chunks) + full source files (evidence_source_code)
   2. Build LLM prompt (system=builder.txt, user=evidence bundle)
   3. Call LLM, validate JSON
   4. Retry up to max_retries on failure
@@ -10,13 +10,13 @@ For each ArtifactPlan:
 """
 import json
 import logging
-from pathlib import Path
 from uuid import UUID
 
 from psycopg_pool import AsyncConnectionPool
 
 from app.config import settings as cfg
 from app.db.repositories import artifact_repo, evidence_repo
+from app.db.repositories import source_repo
 from app.embeddings.openai_client import OpenAIEmbeddingService
 from app.llm.openai_client import OpenAIChatModel
 from app.models.artifact import ArtifactPlan
@@ -35,7 +35,8 @@ def _build_user_prompt(
     repo_summary: dict,
     target_type: str,
     target_concept: str,
-    evidence_chunks: list[dict],
+    doc_chunks: list[dict],
+    source_files: list[dict],
 ) -> str:
     parts = [
         f"# TARGET ARTIFACT TYPE: {target_type}",
@@ -44,13 +45,23 @@ def _build_user_prompt(
         "# REPOSITORY SUMMARY",
         json.dumps(repo_summary, indent=2),
         "",
-        "# SELECTED EVIDENCE",
     ]
-    for chunk in evidence_chunks:
-        header = f"[{chunk['source_type']}] {chunk['path']}"
-        if chunk.get("symbol"):
-            header += f" :: {chunk['symbol']}"
-        parts.append(f"\n## {header}\n{chunk['content']}")
+
+    if doc_chunks:
+        parts.append("# DOCUMENTATION EVIDENCE")
+        for chunk in doc_chunks:
+            header = f"[{chunk['file_provenance']}] {chunk['file_full_path']}"
+            parts.append(f"\n## {header}\n{chunk['chunk_text']}")
+
+    if source_files:
+        parts.append("\n# SOURCE CODE")
+        for s in source_files:
+            lang = s.get("source_code_language") or ""
+            type_str = s.get("source_code_type") or ""
+            subtype = s.get("source_code_subtype") or ""
+            type_label = f"{type_str} / {subtype}" if subtype else type_str
+            label = f"{type_label}, {lang}" if lang else type_label
+            parts.append(f"\n## [{s['file_full_path']}] ({label})\n{s['source_code']}")
 
     return "\n".join(parts)[:_MAX_EVIDENCE_CHARS]
 
@@ -72,7 +83,6 @@ async def _save_rejected(
         validation_error,
         retry_count,
     )
-    # Also write to REJECTED/ folder for easy inspection
     rejected_dir = cfg.rejected
     rejected_dir.mkdir(exist_ok=True)
     safe_name = plan.concept.replace(" ", "_").replace("/", "_")[:60]
@@ -95,28 +105,46 @@ async def build_artifact(
     llm: OpenAIChatModel,
     embedding_service: OpenAIEmbeddingService,
     build_run_id: UUID,
+    doc_evidence_build_id: UUID | None,
+    source_evidence_build_id: UUID | None,
 ) -> bool:
     """
     Build and persist one artifact.
+
+    doc_evidence_build_id / source_evidence_build_id point at the most recent
+    build that actually has data in evidence_document_chunks / evidence_source_code —
+    not necessarily this build_run_id (A1/A3 may have been skipped this run).
+    None means no evidence of that kind exists in the DB yet.
+
     Returns True on success, False if all retries exhausted.
     """
     system_prompt = _load_instruction()
 
-    # Retrieve evidence relevant to this concept
     concept_emb = await embedding_service.embed_one(
         f"{plan.artifact_type.value} {plan.concept}"
     )
-    evidence_chunks = await evidence_repo.search_by_embedding(
-        pool, concept_emb, limit=20
-    )
-    # Filter out the structure snapshot from per-artifact evidence (it's in the summary already)
-    evidence_chunks = [c for c in evidence_chunks if c.get("path") != "__repo_structure__"]
+
+    # Doc chunks from evidence_document_chunks (Phase A1 — human-authored documentation)
+    doc_chunks: list[dict] = []
+    if doc_evidence_build_id is not None:
+        doc_chunks = await evidence_repo.search_by_embedding(
+            pool, concept_emb, doc_evidence_build_id, limit=10
+        )
+
+    # Full source files from evidence_source_code (Phase A3 — replaces former A2 code chunks)
+    # Limit keeps memory and token usage predictable; _MAX_EVIDENCE_CHARS caps the final prompt
+    source_files: list[dict] = []
+    if source_evidence_build_id is not None:
+        source_files = await source_repo.search_by_embedding(
+            pool, concept_emb, source_evidence_build_id, limit=10, include_source_code=True
+        )
 
     user_prompt = _build_user_prompt(
         repo_summary,
         plan.artifact_type.value,
         plan.concept,
-        evidence_chunks,
+        doc_chunks,
+        source_files,
     )
 
     last_raw = ""
@@ -153,7 +181,6 @@ async def build_artifact(
                 plan.artifact_type.value, plan.concept, attempt + 1, exc,
             )
 
-    # All retries exhausted
     logger.error(
         "Artifact %s/%s rejected after %d attempts: %s",
         plan.artifact_type.value, plan.concept, cfg.builder_max_retries, last_error,

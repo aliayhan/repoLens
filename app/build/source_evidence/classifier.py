@@ -65,6 +65,7 @@ class ClassificationError(Exception):
     rejected_reason: str
     validation_errors: list[str] = field(default_factory=list)
     last_raw_output: str = ""
+    model_input: str = ""
 
     def __str__(self) -> str:
         return (
@@ -120,9 +121,11 @@ async def classify_file(
     last_raw = ""
     last_reason = "unknown"
     last_errors: list[str] = []
+    last_input = ""
 
     for attempt in range(1, settings.builder_max_retries + 1):
         user_prompt = f"File: {file_full_path}\n\n{extra}{source_code}"
+        last_input = user_prompt
         try:
             response = await client.beta.chat.completions.parse(
                 model=CLASSIFIER_MODEL,
@@ -193,4 +196,5 @@ async def classify_file(
         rejected_reason=last_reason,
         validation_errors=last_errors,
         last_raw_output=last_raw,
+        model_input=last_input,
     )

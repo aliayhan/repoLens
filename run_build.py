@@ -18,7 +18,7 @@ from app.build.pipeline import run_build
 async def main():
     await run_migrations()
     await get_pool()
-    stats = await run_build()
+    stats = await run_build(skip_building_document_chunks = True, skip_building_source_code = True)
     print("\n=== BUILD COMPLETE ===")
     for k, v in stats.items():
         print(f"  {k}: {v}")
