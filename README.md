@@ -78,8 +78,9 @@ traces back to a source artifact and file path. Evidence-backed summaries with e
 
 ```
 BUILD TIME (once per repo)
-  Source code + docs
-      → evidence chunker
+  Docs           → chunked + LLM-classified   → evidence_document_chunks
+  Source code    → indexed whole-file + LLM-classified → evidence_source_code
+      → LLM repo summary (GPT-4o)
       → LLM planner (GPT-4o)
       → typed knowledge artifacts  (FEATURE · ARCHITECTURE · FLOW · REPO_SUMMARY)
       → Postgres + pgvector
@@ -138,11 +139,11 @@ their limitations and the v1.5 improvements planned — see [USERFLOWS.md](USERF
 
 ## Known restrictions
 
-- **Python repositories only (code scanner).** The code evidence scanner only processes `.py` files and classifies them using Python/Django naming conventions (`views.py`, `models.py`, `celery.py`, etc.). Doc ingestion, embedding, and all LLM passes are fully language-agnostic — but pointing repoLens at a TypeScript or Go repository will produce zero code evidence chunks, and artifact quality will degrade significantly. See [ARCHITECTURE.md — 6a](ARCHITECTURE.md#6a-language-support--python-only-code-scanner) for what is needed to add a new language.
+- **Source code classification is LLM-driven, not regex-based.** Phase A3 indexes every source file (no depth cutoff, no language filter) and asks an LLM to classify its architectural role — this covers any language the model recognises, not just Python. See [ARCHITECTURE.md — 6a](ARCHITECTURE.md#6a-language-support) for current coverage notes.
 
 - **Confidence scores are not calibrated probabilities.** The 0–100 confidence value is the LLM's self-assessment of how well-evidenced a claim is, not a statistical probability. It is not consistent across builds or comparable across artifacts. The one deterministic constraint is the provenance ceiling (e.g. `HYPOTHESIS` is capped at 50, `PRIMARY_EVIDENCE` at 100) — enforced at validation time and cannot be overstated. Read confidence relative to its class ceiling, not as an absolute number. See [ARCHITECTURE.md — 6b](ARCHITECTURE.md#6b-confidence-scores--not-calibrated-probabilities).
 
-- **Evidence accumulates across builds — old chunks are never purged.** Every rebuild appends a new set of evidence chunks to the database without removing the previous ones. Stale chunks from outdated builds participate in all future similarity searches. Before each rebuild, `evidence_chunks` should be cleared manually. This is not automated in v1. See [ARCHITECTURE.md — 6c](ARCHITECTURE.md#6c-evidence-accumulates-across-builds--no-cleanup).
+- **Evidence rows accumulate across builds — old rows are never purged.** Every rebuild inserts a new set of rows into `evidence_document_chunks` / `evidence_source_code` tagged with that build's `build_run_id`; previous builds' rows are never deleted. Retrieval is scoped to the single most recent build where that phase completed successfully (tracked in `build_run_steps`), so stale evidence does not leak into current queries — but the tables themselves still grow unboundedly with no automated cleanup. See [ARCHITECTURE.md — 6c](ARCHITECTURE.md#6c-evidence-accumulates-across-builds--no-cleanup).
 
 - **Embedding model is coupled to the database schema.** The vector columns are fixed at `vector(1536)` — matching `text-embedding-3-small`. Changing the embedding model to one with different output dimensions requires dropping and recreating those columns and re-running a full build. It is not a freely swappable config value. See [ARCHITECTURE.md — 6d](ARCHITECTURE.md#6d-embedding-vector-dimension-is-hardcoded-in-the-database-schema).
 
@@ -150,7 +151,7 @@ their limitations and the v1.5 improvements planned — see [USERFLOWS.md](USERF
 
 - **OpenAI is the only supported provider.** The `ChatModel` and `EmbeddingService` protocol interfaces exist, but only OpenAI implementations are wired up. Switching providers requires writing a new implementation class and updating `get_llm()` / `get_embedding_service()`. See [ARCHITECTURE.md — 6f](ARCHITECTURE.md#6f-openai-is-the-only-supported-provider).
 
-- **Code evidence chunks are not cited in answer evidence links.** At query time, raw code chunks are retrieved and fed to the synthesis LLM as grounding context — they do influence the answer text. But the `evidence_links` output schema requires an `artifact_id`, which raw chunks do not have. As a result, code paths only appear in `evidence_links` when an artifact's own stored evidence links reference them (set at build time). Runtime code chunk retrieval is invisible in the final citation trail. See [ARCHITECTURE.md — 6g](ARCHITECTURE.md#6g-code-evidence-chunks-are-not-cited-in-answer-evidence-links).
+- **Evidence citations are LLM self-reported, not mechanically verified.** At build time, the LLM writes its own `evidence_links` (path, source_type) based on what it was shown — the code never cross-checks these against the specific chunks/files actually retrieved for that artifact. `symbol`/`line_start`/`line_end` are consequently always null in practice, and `source_type` values are freeform rather than drawn from a controlled vocabulary. See [ARCHITECTURE.md — 6g](ARCHITECTURE.md#6g-evidence-citations-are-not-mechanically-verified).
 
 - **Knowledge base reflects the repository at build time.** Queries are answered from pre-distilled artifacts, not live source code. Any change to the repository after the last build is invisible until the pipeline is re-run.
 
@@ -208,8 +209,8 @@ API calls (embeddings + completions). Run once; re-run only when the repository 
 
 ```
 Build output:
-  Doc chunks ingested  : 361  (12 files)
-  Code chunks ingested : 334  (36 files)
+  Doc chunks stored    : 359  (12 files)
+  Source files indexed : 264
   Artifacts built      : 15   (14 + REPO_SUMMARY)
   Artifacts rejected   : 0
   Repo summary         : OK   (confidence=70)
@@ -305,7 +306,9 @@ bash .localdev/run_tests.sh --integration  # Integration snapshot tests (frozen 
 bash .localdev/run_tests.sh --all       # All suites
 ```
 
-**Latest results** (2026-04-12 full rebuild — `tests/testruns/2026-04-12_full-rebuild/`):
+**Latest results** (2026-04-12 full rebuild — `tests/testruns/2026-04-12_full-rebuild/`).
+Predates this session's evidence-pipeline refactor (Phase A2 → A3); not re-run since —
+re-run the full suite before relying on these numbers:
 
 | Suite | Tests | Result |
 |---|---|---|
@@ -343,10 +346,11 @@ See `NOTICE` and `tests/testbed/README.md` for full attribution.
 ```
 app/
   api/              REST API routes
-  build/            Build pipeline orchestrator (phases B1, B2, C)
-  code_evidence/    Code scanner and extractor (phase A2 — Python only)
+  build/            Build pipeline orchestrator (phases A1, A3, B1, B2, C)
+    ingestion/        Doc ingestion + LLM chunk classifier (phase A1)
+    source_evidence/  Source file collector + LLM classifier (phase A3)
+    scanner.py        On-the-fly repo structure scan (used by B1)
   db/               Postgres/pgvector connection, schema, repositories
-  ingestion/        Doc ingestion — markdown, PDF, plain text (phase A1)
   llm/              OpenAI LLM + embedding clients
   mcp/              MCP server — 3 tools via FastMCP
 main.py             FastAPI app entry point with MCP mount
@@ -354,7 +358,7 @@ run_build.py        Build pipeline entry point
 tests/
   testbed/
     paperless-ngx/          Reference repository (ingested at build time)
-  unit/                     Unit tests — scanner, extractor (no infrastructure)
+  unit/                     Unit tests — mirrors app/ package structure
   e2e/                      E2E suite — BDD + REST + MCP protocol tests
   integration/              Regression snapshot tests (frozen DB)
   testruns/                 Committed test run logs and DB backups

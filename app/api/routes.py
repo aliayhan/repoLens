@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+
 # ---------------------------------------------------------------------------
 # Health
 # ---------------------------------------------------------------------------
@@ -32,6 +33,8 @@ async def health():
 class BuildRequest(BaseModel):
     repo_path: str | None = None
     docs_path: str | None = None
+    skip_building_document_chunks: bool | None = False
+    skip_building_source_code: bool | None = False
 
 
 _active_build: asyncio.Task | None = None
@@ -48,10 +51,12 @@ async def trigger_build(req: BuildRequest, background_tasks: BackgroundTasks):
 
     repo = Path(req.repo_path) if req.repo_path else None
     docs = Path(req.docs_path) if req.docs_path else None
+    skip_building_source_code = req.skip_building_source_code if req.skip_building_source_code else False
 
     async def _run():
         global _last_stats
-        _last_stats = await run_build(repo_path=repo, docs_path=docs)
+        _last_stats = await run_build(repo_path=repo, docs_path=docs,
+                                      skip_building_source_code=skip_building_source_code)
 
     _active_build = asyncio.create_task(_run())
     return {"status": "started", "message": "Build pipeline started in background."}

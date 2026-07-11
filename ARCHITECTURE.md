@@ -14,13 +14,13 @@ and the concrete restrictions that govern what the system can and cannot do.
 4. [Chunking and vectorising](#4-chunking-and-vectorising)
 5. [Provenance and confidence model](#5-provenance-and-confidence-model)
 6. [Restrictions](#6-restrictions)
-   - [6a. Language support — Python-only code scanner](#6a-language-support--python-only-code-scanner)
+   - [6a. Language support](#6a-language-support)
    - [6b. Confidence scores — not calibrated probabilities](#6b-confidence-scores--not-calibrated-probabilities)
    - [6c. Evidence accumulates across builds — no cleanup](#6c-evidence-accumulates-across-builds--no-cleanup)
    - [6d. Embedding vector dimension is hardcoded in the database schema](#6d-embedding-vector-dimension-is-hardcoded-in-the-database-schema)
    - [6e. Artifact types are hardcoded in four separate places](#6e-artifact-types-are-hardcoded-in-four-separate-places)
    - [6f. OpenAI is the only supported provider](#6f-openai-is-the-only-supported-provider)
-   - [6g. Code evidence chunks are not cited in answer evidence links](#6g-code-evidence-chunks-are-not-cited-in-answer-evidence-links)
+   - [6g. Evidence citations are not mechanically verified](#6g-evidence-citations-are-not-mechanically-verified)
 
 ---
 
@@ -33,9 +33,9 @@ repoLens has a hard separation between **build time** and **query time**.
 The repository is ingested, analysed, and distilled into typed knowledge artifacts:
 
 ```
-Source code + docs
-    → evidence chunker          (splits files into overlapping chunks)
-    → LLM planner (GPT-4o)      (synthesises chunks into typed artifacts)
+Docs           → chunked, LLM-classified          → evidence_document_chunks
+Source code    → indexed whole-file, LLM-classified → evidence_source_code
+    → LLM repo summary + planner (GPT-4o)
     → typed artifacts            FEATURE · ARCHITECTURE · FLOW · REPO_SUMMARY
     → Postgres + pgvector        (artifacts stored with embeddings)
 ```
@@ -66,14 +66,21 @@ at build time, not inferred at query time.
 The build pipeline runs as five sequential passes. Each pass feeds into the next.
 
 ```
-Phase A1   →   Phase A2   →   Phase B1   →   Phase B2   →   Phase C (×N)
-Doc ingest     Code scan      Repo summary   Planner         Artifact builder
-(no LLM)       (no LLM)       (LLM call 1)   (LLM call 2)    (LLM call per artifact)
+Phase A1   →   Phase A3   →   Phase B1   →   Phase B2   →   Phase C (×N)
+Doc ingest     Source code    Repo summary   Planner         Artifact builder
+(LLM per       (LLM per       (LLM call)     (LLM call)      (LLM call per artifact)
+ chunk)         file)
 ```
+
+Phase A2 (a depth-limited, filename-regex code scanner) was removed — see
+[BUGFIX.md](BUGFIX.md) BUG-1. It silently produced zero representative files for
+any repo with code nested more than 3 directories deep (e.g. `src/`-rooted repos),
+and its output was never cited in answer evidence links. Phase A3 replaces it.
 
 ### Phase A1 — Doc ingestion
 
-**Module:** `app/ingestion/doc_ingestion.py`
+**Module:** `app/build/ingestion/doc_ingestion.py` (chunking, orchestration),
+`app/build/ingestion/doc_classifier.py` (LLM classification)
 
 For every `.md`, `.txt`, and `.pdf` file in the configured docs folder — and the
 `README.md` at repo root:
@@ -82,43 +89,46 @@ For every `.md`, `.txt`, and `.pdf` file in the configured docs folder — and t
 2. Split into chunks:
    - Markdown: split on headings first; each chunk is `"[Heading]\nbody"`
    - All other formats: character-count split with overlap (see [Chunking](#4-chunking-and-vectorising))
-3. Embed each chunk via `text-embedding-3-small` (1536 dimensions)
-4. Insert into the `evidence` table with:
-   - `source_type = "doc"`
-   - `provenance_class = "HUMAN_AUTHORED_DOC"`
-   - `path` = relative file path
-   - `metadata.file` = filename
-
-No LLM is involved in this phase. All metadata is assigned deterministically.
+3. Classify each chunk with an LLM (`gpt-4o-mini`, structured output) to extract
+   `model_main_responsibilities` and `model_keywords` — three-layer guardrail
+   (Pydantic schema → content validation → retry with correction); chunks that
+   exhaust retries are written to `rejected_evidence` and skipped
+4. Build `embedding_text` from chunk text + responsibilities + keywords, embed via
+   `text-embedding-3-small` (1536 dimensions)
+5. Insert into `evidence_document_chunks` with file metadata (path, provenance,
+   language, checksum), chunk position (`chunk_no`/`chunk_total`), and the
+   LLM-generated fields
 
 ---
 
-### Phase A2 — Code evidence extraction
+### Phase A3 — Source code evidence
 
-**Modules:** `app/code_evidence/scanner.py`, `app/code_evidence/extractor.py`
+**Modules:** `app/build/source_evidence/collector.py` (file discovery),
+`app/build/source_evidence/classifier.py` (LLM classification),
+`app/build/source_evidence/ingestion.py` (orchestration)
 
-No LLM. The scanner walks all `.py` files in the repo (excluding noise dirs like
-`.venv`, `__pycache__`, `migrations`, `tests`) and classifies each file into one
-of four architectural buckets by filename regex:
+Walks every source file in the repo (no depth cutoff, no language filter — any
+extension in a broad allowlist covering Python, JS/TS, Java, Go, Rust, C/C++, C#,
+PHP, Ruby, Swift, and more) and, for each file:
 
-| Bucket | Pattern examples | Architectural meaning |
-|---|---|---|
-| `entry_point` | `views.py`, `urls.py`, `tasks.py`, `consumers.py`, `handlers.py`, `wsgi.py`, `celery.py` | Request handlers, background workers, entry surfaces |
-| `persistence` | `models.py`, `repository.py`, `serializers.py`, `queryset.py` | Data layer — schemas, storage, data access |
-| `integration` | `client.py`, `connector.py`, `signals.py`, `api_client.py` | External system interfaces |
-| `representative` | Everything else at depth ≤ 3, non-private filename | General module logic |
+1. Reads the whole file as a single unit — no chunking. Splitting a class or
+   function mid-way loses the semantic context (imports, signatures) an LLM needs
+   to reason about it correctly
+2. Classifies it with an LLM (`gpt-4o-mini`, structured output): language,
+   architectural type/subtype (framework-aware — e.g. Controller vs Service vs
+   Repository, using the vocabulary of whatever language/framework is detected),
+   imports, top-level symbols, a summary, responsibilities, and keywords —
+   same three-layer guardrail as Phase A1
+3. Builds `embedding_text` from the summary + keywords + type (not the raw
+   source, to stay under the embedding model's token limit) and embeds it
+4. Upserts into `evidence_source_code`, storing the full source code alongside
+   the LLM-generated metadata
 
-The extractor then:
-1. Reads each file (first 200 lines if > 40 KB)
-2. Chunks the text (same chunker as Phase A1)
-3. Embeds and inserts as `source_type="code"`, `provenance_class="PRIMARY_EVIDENCE"`,
-   `metadata.label` = the bucket name
-
-One synthetic chunk is also inserted at path `__repo_structure__`:
-a plain-text listing of top-level folders, Python package names, and categorised
-file counts. This gives the LLM a structural map of the project at a glance.
-
-> **Language restriction — see [Section 6a](#6a-language-support--python-only-code-scanner).**
+The repository folder structure previously stored as a synthetic
+`__repo_structure__` chunk (see [BUGFIX.md](BUGFIX.md) BUG-2) is no longer
+persisted at all — Phase B1 now calls `scan_repo()` directly and generates it
+on-the-fly, guaranteeing it is always present rather than competing for a
+retrieval slot.
 
 ---
 
@@ -132,11 +142,15 @@ context — it is the "what is this project" foundation that all per-concept art
 are built on top of.
 
 1. Embed the generic query `"repository overview architecture capabilities features flows"`
-2. Vector-search the evidence table: top 15 doc chunks + top 20 code chunks (cosine similarity)
-3. Extract the `__repo_structure__` chunk and render it as a dedicated section
+2. Resolve the most recent build where Phase A1/A3 completed successfully (via
+   `build_run_steps`, not necessarily the current build — see [6c](#6c-evidence-accumulates-across-builds--no-cleanup))
+   and vector-search each: top 20 doc chunks (`evidence_document_chunks`) + top 20
+   source code summaries (`evidence_source_code`, metadata only — no raw source)
+3. Generate the repository structure section on-the-fly via `scan_repo()` — never
+   read from the DB
 4. Build the prompt:
    - `system` = `instructions/repo_summary.txt`
-   - `user` = structure snapshot + doc chunks + code chunks, capped at **30,000 chars**
+   - `user` = structure snapshot + doc chunks + source summaries, capped at **30,000 chars**
 5. Call LLM at `temperature=0.1` (maximally deterministic)
 6. Validate the JSON output — if valid, embed `title + summary` and insert as artifact
 7. Return the artifact dict, which is passed as context to every Phase B2 and Phase C call
@@ -176,18 +190,20 @@ downstream effort in Phase C is determined by this output.
 For each `ArtifactPlan`:
 
 1. Embed `"{artifact_type} {concept}"` — e.g. `"FEATURE OCR Processing"`
-2. Vector-search the evidence table for the **top 20 most relevant chunks** across both doc and code
-3. Filter out the `__repo_structure__` chunk (already covered by the repo summary in every prompt)
-4. Build the prompt:
+2. Vector-search, scoped to the same resolved evidence builds as B1: top 10 doc
+   chunks (`evidence_document_chunks`) + top 10 **full source files**
+   (`evidence_source_code`, including the raw `source_code` column this time,
+   not just metadata)
+3. Build the prompt:
    - `system` = `instructions/builder.txt`
-   - `user` = target type + target concept + repo summary JSON + evidence chunks, capped at **28,000 chars**
-5. Call LLM at `temperature=0.2`
-6. Validate JSON → if valid, embed `title + summary` and insert artifact to DB
-7. On failure: retry up to `builder_max_retries`; on exhaustion, write to `REJECTED/` folder and rejected table in DB
+   - `user` = target type + target concept + repo summary JSON + doc chunks + source files, capped at **28,000 chars**
+4. Call LLM at `temperature=0.2`
+5. Validate JSON → if valid, embed `title + summary` and insert artifact to DB
+6. On failure: retry up to `builder_max_retries`; on exhaustion, write to `REJECTED/` folder and `rejected_artifacts` table in DB
 
 The vector retrieval in step 1–2 is the core RAG step: the concept embedding acts
-as a semantic query over the raw evidence, pulling the chunks most relevant to
-that specific artifact — even if those chunks come from different files.
+as a semantic query over the evidence, pulling the doc chunks and source files most
+relevant to that specific artifact — even if they come from different locations.
 
 ---
 
@@ -200,7 +216,8 @@ One LLM call per question, triggered by `query_repository_context` (MCP) or
 
 1. Embed the question
 2. Vector-search the **artifact table** (pre-built knowledge) — limit 6 at STANDARD depth
-3. Vector-search the **evidence table** (raw chunks) — limit 4 at STANDARD depth
+3. Resolve the most recent build where Phase A1 completed successfully, then
+   vector-search **`evidence_document_chunks`** scoped to that build — limit 4 at STANDARD depth
 4. If no artifacts found → return `NO_MATCH` immediately (no LLM call)
 5. Build the synthesis prompt:
    - `system` = `instructions/query_synthesis.txt`
@@ -231,12 +248,17 @@ Depth controls retrieval breadth:
 
 ## 4. Chunking and vectorising
 
-### Chunk size
+Chunking applies to **documentation only** (Phase A1). Source code (Phase A3) is
+never chunked — each file is indexed as a single whole-file row, since splitting a
+class or function mid-way discards the semantic context (imports, signatures) an
+LLM needs to classify it correctly.
+
+### Chunk size (docs)
 
 **Default: 1500 characters, 200-character overlap** (configurable via `.env`).
 
-Roughly 1–2 substantial paragraphs of prose or 30–50 lines of code. The chunker
-cuts at the most meaningful boundary it can find, in priority order:
+Roughly 1–2 substantial paragraphs of prose. The chunker cuts at the most
+meaningful boundary it can find, in priority order:
 
 1. Double newline (paragraph boundary) — preferred
 2. Single newline (line boundary) — fallback
@@ -248,9 +270,9 @@ next. A sentence straddling a boundary is not orphaned — both neighbours have 
 context to be meaningful when retrieved independently.
 
 **Markdown special case:** split on headings first (`##`, `###`); the heading is
-prepended to every chunk as `[Section Name]\n...`. This is why evidence links look
-like `usage.md::Incoming Email` — the section label is stamped at chunk time, not
-inferred later.
+prepended to every chunk's text as `[Section Name]\n...`, so the LLM classifying
+or reading that chunk always sees which section it came from — the file path
+itself (`file_full_path`) does not encode the heading.
 
 ### Embedding
 
@@ -270,14 +292,23 @@ Semantically similar texts land geometrically close. Querying *"how does mail
 processing work"* can retrieve a chunk about *"email attachment consumption"*
 without those exact words appearing in either.
 
-### Metadata — set deterministically, not by LLM
+### Metadata
 
-| Field | Doc chunks | Code chunks |
-|---|---|---|
-| `source_type` | `"doc"` | `"code"` |
-| `provenance_class` | `"HUMAN_AUTHORED_DOC"` | `"PRIMARY_EVIDENCE"` |
-| `path` | relative file path | relative file path |
-| `metadata.label` | `{"file": filename}` | `"entry_point"` / `"persistence"` / `"integration"` / `"representative"` |
+Doc chunks (`evidence_document_chunks`) and source files (`evidence_source_code`)
+are separate tables with different schemas — not a single table split by a
+`source_type` flag.
+
+| Field | Set by | `evidence_document_chunks` | `evidence_source_code` |
+|---|---|---|---|
+| File identity | deterministic (filesystem) | `file_full_path`, `file_checksum`, `file_provenance` | `file_full_path`, `file_checksum` |
+| Position | deterministic | `chunk_no` / `chunk_total` | n/a (whole file) |
+| Architectural role | **LLM-classified** | n/a | `source_code_type` / `source_code_subtype` |
+| Semantic summary | **LLM-classified** | n/a | `model_summary` |
+| Keywords / responsibilities | **LLM-classified** | `model_main_responsibilities`, `model_keywords` | `model_main_responsibilities`, `model_keywords` |
+
+Unlike the old single-table design, chunk/file metadata here is a mix of
+deterministic (filesystem-derived) and LLM-classified fields — the classification
+step is what Phase A1/A3 add on top of raw ingestion.
 
 ---
 
@@ -327,38 +358,26 @@ constraints that affect what repoLens can and cannot do today.
 
 ---
 
-### 6a. Language support — Python-only code scanner
+### 6a. Language support
 
-**The code evidence scanner (`app/code_evidence/scanner.py`) is Python-specific.**
+**Phase A3 (`app/build/source_evidence/collector.py`) discovers files by extension,
+then delegates architectural classification to an LLM** — it is no longer a
+Python-specific regex scanner (that was the removed Phase A2; see
+[BUGFIX.md](BUGFIX.md) BUG-1).
 
-Everything else in the pipeline is language-agnostic:
+The collector's extension allowlist currently covers: `.py`, `.js`, `.ts`, `.jsx`,
+`.tsx`, `.mjs`, `.java`, `.kt`, `.scala`, `.c`, `.cc`, `.cpp`, `.cs`, `.go`, `.rs`,
+`.php`, `.rb`, `.swift`, `.sh`, `.bash`, `.r`, `.lua`, `.ex`, `.exs`, `.dart`, `.zig`.
+The classifier prompt (`instructions/source_classifier.txt`) explicitly documents
+type-vocabulary mappings across Java/Spring, Django/Python, Rails/Ruby, and Go, so
+classification quality is not Python-specific either.
 
-| Component | Language-agnostic? |
-|---|---|
-| Doc ingestion (Phase A1) | Yes — `.md`, `.txt`, `.pdf` |
-| LLM passes B1, B2, C | Yes — prompt-driven, no language assumptions |
-| Query pipeline | Yes |
-| Embedding model | Yes |
-| **Code scanner (Phase A2)** | **No — Python only** |
-
-Concretely, the scanner:
-- Only globs `*.py` files — all other source file extensions are ignored
-- Classifies files using Python/Django filename conventions (`views.py`, `models.py`,
-  `serializers.py`, `wsgi.py`, `celery.py`, etc.)
-- Skips Python-specific noise dirs: `.venv`, `__pycache__`, `migrations`, `.mypy_cache`,
-  `.ruff_cache`, `.pytest_cache`
-- Detects Python packages by presence of `__init__.py`
-
-**Consequence for non-Python repositories:** Phases A1, B1, B2, and C will run
-normally. Phase A2 will produce zero code evidence chunks. The LLM passes will have
-no source code to reason about — only documentation. Artifact quality will degrade
-significantly, and code-specific artifact types (`ARCHITECTURE`, `FLOW`) will be
-poorly grounded.
-
-**To support another language:** add file glob patterns for that language's source
-extensions, replace or extend the classification regexes to match that ecosystem's
-naming conventions, and update `_SKIP_DIRS` accordingly. The rest of the pipeline
-picks up the new chunks automatically.
+**Consequence:** a file with an extension outside the allowlist is skipped
+entirely — this is a real (if much smaller) restriction than the old Python-only
+scanner. Adding a new language is a one-line change to `_SOURCE_EXTENSIONS` in
+`collector.py`; classification quality for that language then depends on how well
+the LLM (and the type-vocabulary table in the instruction prompt) covers its
+conventions.
 
 ---
 
@@ -406,35 +425,41 @@ v1.5 will add deterministic signals that further constrain the declared number:
 
 ### 6c. Evidence accumulates across builds — no cleanup
 
-**Every rebuild appends new evidence chunks. Old chunks are never deleted.**
+**Every rebuild inserts new rows. Old rows are never deleted.**
 
-`evidence_repo.search_by_embedding()` has no `WHERE build_run_id = ?` filter — it
-searches the entire `evidence_chunks` table regardless of when chunks were inserted.
-The `build_run_id` column exists on every row but is never used to scope retrieval.
+This part of the original finding still holds: `evidence_document_chunks` and
+`evidence_source_code` both grow monotonically — each build's rows are tagged
+with that build's `build_run_id` and nothing ever truncates a previous build's data.
 
-**Consequence:** each rebuild adds a full new set of chunks on top of the previous
-ones. Both sets participate equally in all future similarity searches. Over time:
+**What is now fixed:** retrieval is no longer unscoped. `evidence_repo.search_by_embedding()`
+and `source_repo.search_by_embedding()` both take a required `build_run_id` filter.
+B1, Phase C, and the MCP query pipeline all resolve which `build_run_id` to use via
+`build_run_steps` — a business-logic table (upserted, not append-only) tracking the
+most recent build where each phase (`A1`, `A3`) completed with status `SUCCESS`.
+This means:
 
-- Stale evidence from an outdated build competes with current evidence for retrieval slots
-- If the repository changed between builds, the LLM may synthesise from a mix of
-  old and new code with no signal about which version a chunk came from
-- The `evidence_chunks` table grows unboundedly; retrieval quality silently degrades
+- Stale evidence from an outdated or failed/killed build cannot be selected — only
+  a build whose phase completed cleanly is eligible
+- Skipping Phase A1 or A3 on a given run (`skip_building_document_chunks` /
+  `skip_building_source_code`) does not starve B1/C — they transparently fall back
+  to the last successful build's evidence
+- `build_audit` (a separate, append-only log table) independently records which
+  build's evidence was used for each phase, for human diagnostics — it is never
+  queried for this resolution, only `build_run_steps` is
 
-**The fix:** before each build, truncate `evidence_chunks` (and the related
-`artifact_embeddings` rows). This is not automated in v1. Running
-`bash .localdev/build_testbed.sh` does not clean previous build data.
+**What is still not fixed:** the tables themselves have no retention policy or
+purge mechanism. Every build — including ones that reuse prior evidence via the
+skip flags — still grows `build_runs`, `build_audit`, and `build_run_steps`
+without bound. This is not automated in v1.
 
 ---
 
 ### 6d. Embedding vector dimension is hardcoded in the database schema
 
-**Both vector columns are fixed at 1536 dimensions in `app/db/schema.sql`:**
+**All vector columns are fixed at 1536 dimensions in `app/db/schema.sql`:**
 
 ```sql
--- evidence_chunks
-embedding  vector(1536)
-
--- artifact_embeddings
+-- evidence_document_chunks, evidence_source_code, artifact_embeddings
 embedding  vector(1536)
 ```
 
@@ -488,37 +513,30 @@ code are needed — but it is not configurable today and not zero-effort.
 
 ---
 
-### 6g. Code evidence chunks are not cited in answer evidence links
+### 6g. Evidence citations are not mechanically verified
 
-**Raw code chunks retrieved at query time influence the answer text but are never
-formally attributed in `evidence_links`.**
+**`evidence_links` on every artifact are written by the LLM itself, from what it
+was shown in the prompt — the code never cross-checks these against the specific
+evidence rows actually retrieved for that artifact.**
 
-At query time, the pipeline runs two parallel vector searches:
+At build time (Phase C), the builder retrieves 10 doc chunks and 10 source files
+for a given concept and includes them in the prompt. The LLM is instructed to
+populate `evidence_links` (`path`, `source_type`, `symbol`, `line_start`, `line_end`)
+to support its claims — but nothing in `artifact_builder.py` records which rows
+were retrieved and compares that to what the LLM cited back.
 
-1. `artifact_repo.search_by_embedding` — finds the most relevant pre-built artifacts
-2. `evidence_repo.search_by_embedding` — finds the most relevant raw evidence chunks
-   (both doc and code)
+In practice, inspecting real output: `symbol` / `line_start` / `line_end` are
+consistently `null` (the LLM has no line-ranged excerpts to cite precisely — it
+sees whole files), and `source_type` values are freeform strings the LLM invents
+(e.g. `"file"`) rather than a validated enum matching `file_provenance` /
+`source_code_type` in the evidence tables.
 
-Both results are assembled into the synthesis prompt under `# RELEVANT ARTIFACTS`
-and `# SUPPORTING EVIDENCE CHUNKS`. The LLM reads all of it and the code chunks
-do ground the synthesised answer — but the `evidence_links` output schema the LLM
-is instructed to produce requires an `artifact_id`:
+**Consequence:** `evidence_links.path` values are generally accurate (the LLM does
+cite real file paths it was shown), but there is no queryable or joinable link back
+to the exact `evidence_document_chunks` / `evidence_source_code` row(s) that grounded
+a given claim, and no automatic detection of a fabricated citation.
 
-```json
-{"artifact_id": "...", "path": "...", "symbol": null}
-```
-
-Raw evidence chunks have no `artifact_id` — only built artifacts do. The LLM
-therefore anchors every citation to an artifact, and pulls the path from that
-artifact's stored `evidence_links` (written at build time, mostly doc paths).
-
-**Consequence:** a code chunk retrieved at query time can inform what the LLM says
-in an answer block, but there is no citation trail back to that specific chunk. A
-code path only appears in `evidence_links` if the cited artifact already has that
-path in its own stored evidence links from build time.
-
-**Fix direction (v1.5):** extend the output schema to allow chunk-level citations
-without an `artifact_id` (e.g. `{"chunk_id": "...", "path": "...", "symbol": null}`),
-or resolve retrieved chunks back to the artifact(s) that were built from them at
-build time and cite via that artifact. Either requires a prompt change and a schema
-extension in the validator.
+**Fix direction (v1.5):** either validate `path` values against what was actually
+retrieved for that artifact (reject/flag citations to paths not in the retrieved
+set), or inject retrieved row identifiers directly into `evidence_links` post-hoc
+rather than trusting the LLM's self-report.

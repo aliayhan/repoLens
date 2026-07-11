@@ -17,11 +17,9 @@ no server, no API key. They run in under a second and are the first line of
 defence against regressions in core logic.
 
 **What is covered:**
-- `code_evidence/scanner.py` — Python file discovery, skip-dir filtering, the
+- `app/build/scanner.py` — Python file discovery, skip-dir filtering, the
   `tests/`-in-path regression (the bug that caused all code evidence to be silently
   dropped when the repo root was nested under a `tests/` directory)
-- `code_evidence/extractor.py` — chunk creation, embedding calls, DB insertion
-  counts
 
 **When to run:** after any change to internal modules, as a smoke-check before
 running heavier suites.
@@ -110,7 +108,7 @@ See `tests/integration/HOWTORUN.md` for restore steps and ID update guidance.
 
 | Situation | Command |
 |---|---|
-| I changed internal logic (scanner, extractor) | `bash .localdev/run_tests.sh --unit` |
+| I changed internal logic (e.g. `app/build/scanner.py`) | `bash .localdev/run_tests.sh --unit` |
 | I changed API or MCP code | `bash .localdev/run_tests.sh` |
 | I changed the planner/prompt | `bash .localdev/run_tests.sh --full_e2e` |
 | I want to verify a fresh rebuild | `bash .localdev/run_tests.sh --full_e2e` |

@@ -161,19 +161,21 @@ Five sequential phases — see [ARCHITECTURE.md](ARCHITECTURE.md) for the full
 per-phase breakdown.
 
 ```
-Phase A1   →   Phase A2   →   Phase B1   →   Phase B2   →   Phase C (×N)
-Doc ingest     Code scan      Repo summary   Planner         Artifact builder
-(no LLM)       (no LLM)       (LLM call 1)   (LLM call 2)    (LLM call per artifact)
+Phase A1   →   Phase A3   →   Phase B1   →   Phase B2   →   Phase C (×N)
+Doc ingest     Source code    Repo summary   Planner         Artifact builder
+(LLM per       (LLM per       (LLM call)     (LLM call)      (LLM call per artifact)
+ chunk)         file)
 ```
 
-### Phases A1 + A2 — Evidence ingestion (no LLM)
+### Phases A1 + A3 — Evidence ingestion (LLM-classified)
 
 | Source | Handling |
 |---|---|
-| Python source files | Scanned by heuristic classifier, chunked by file with path metadata |
-| Markdown / text docs | Chunked with overlapping sliding window (~1500 chars, 200-char overlap) |
+| Source files (any language in the collector's allowlist) | Indexed whole-file (no chunking), classified by LLM into `evidence_source_code` |
+| Markdown / text docs | Chunked with overlapping sliding window (~1500 chars, 200-char overlap), each chunk LLM-classified into `evidence_document_chunks` |
 
-Chunks are stored in `evidence_chunks` with their embeddings.
+Both phases apply a three-layer guardrail (schema validation → content validation
+→ retry-with-correction); items that exhaust retries are written to `rejected_evidence`.
 
 ### Phases B1 + B2 — LLM synthesis
 
@@ -189,8 +191,10 @@ The planner returns a list of `{artifact_type, concept}` pairs that drive Phase 
 
 ### Phase C — Artifact builder
 
-One LLM call per planned artifact. Each call vector-searches the evidence table for
-the most relevant chunks, then builds and validates the artifact JSON.
+One LLM call per planned artifact. Each call vector-searches `evidence_document_chunks`
+and `evidence_source_code` (scoped to the latest successfully-completed build of
+each) for the most relevant doc chunks and full source files, then builds and
+validates the artifact JSON.
 
 Artifacts that exceed their provenance confidence ceiling are rejected and retried.
 Artifacts that exhaust retries are written to `rejected_artifacts` for diagnostics.
@@ -214,12 +218,16 @@ and stored in `pgvector` for semantic similarity search at query time.
 
 ## Storage
 
-Five Postgres tables (managed via Alembic migrations):
+Postgres tables (managed via `app/db/schema.sql`, applied idempotently on startup):
 
 | Table | Purpose |
 |---|---|
-| `build_runs` | One row per build — status, timestamps, metadata |
-| `evidence_chunks` | Raw code/doc chunks with 1536-dim embeddings |
+| `build_runs` | One row per build — overall status, timestamps, stats |
+| `build_run_steps` | Business-logic state — current status of each phase (A1/A3/B1/B2/C) per build; upserted, queried to resolve which build's evidence to use |
+| `build_audit` | Append-only human-readable log of every phase execution — never queried for control flow |
+| `evidence_document_chunks` | Doc chunks with LLM-generated keywords/responsibilities and 1536-dim embeddings |
+| `evidence_source_code` | Whole source files with LLM-generated type/summary/keywords and 1536-dim embeddings |
+| `rejected_evidence` | Doc chunks / source files that exhausted classification retries — kept for diagnostics |
 | `artifacts` | Knowledge artifacts with embeddings and full JSON payload |
 | `artifact_embeddings` | Separate embedding vectors for efficient similarity search |
 | `rejected_artifacts` | Artifacts that failed validation — kept for build diagnostics |
@@ -234,7 +242,7 @@ Three distinct tiers with different lifecycles — see [tests/TESTING.md](tests/
 for the full strategy and rationale.
 
 **Unit tests** — pure mocking, no infrastructure required. Cover internal modules
-(scanner, extractor) including regression tests for known bugs.
+(currently: repo structure scanner) including regression tests for known bugs.
 
 **E2E tests** — quality gates, always runnable against any build. Query by human
 language and concept, not by internal IDs. Server and DB must be running; tests
@@ -249,8 +257,7 @@ the frozen DB backup to be restored before running.
 
 | Layer | Tests | What is verified |
 |---|---|---|
-| Unit — scanner | 12 | File discovery, skip-dir filtering, regression for path-in-path bug |
-| Unit — extractor | 8 | Chunk creation, embedding calls, DB insertion |
+| Unit — scanner (`app/build/scanner.py`) | 12 | File discovery, skip-dir filtering, regression for path-in-path bug |
 | Integration — metadata | 14 | Required fields, enum validity, provenance ceilings, min artifact counts |
 | Integration — classification | 32 | Specific artifact IDs, types, confidence, evidence links |
 | Integration — embedding | 7 | Embedding presence, dimensions (1536), no nulls, no duplicates |
@@ -259,9 +266,12 @@ the frozen DB backup to be restored before running.
 | E2E — query pipeline (API + MCP) | 14 | NL answer quality, depth parameter, artifact_types filter |
 | E2E — offline benchmark | 4 | Retrieval quality + LLM-as-judge (factual accuracy, completeness, hallucination) |
 
-**Total: 122 tests.** Latest results: 121/122 passing (2026-04-12 full rebuild).
-The one failure is the documented document consumption pipeline answer quality gap — see
-`tests/testruns/2026-04-12_full-rebuild/TESTRESULTS.md`.
+**Total: 122 tests** as of the 2026-04-12 full rebuild snapshot (`tests/testruns/2026-04-12_full-rebuild/`),
+121/122 passing — predates this session's evidence-pipeline refactor (Phase A2 →
+A3, extractor tests removed), so unit-test counts above have since changed. Not
+re-run as part of this refactor; re-run the full suite before relying on these
+numbers. The one historical failure is the documented document consumption
+pipeline answer quality gap — see `tests/testruns/2026-04-12_full-rebuild/TESTRESULTS.md`.
 
 ### Offline benchmark evaluation
 

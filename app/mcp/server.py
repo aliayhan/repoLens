@@ -75,7 +75,7 @@ def _build_synthesis_prompt(
     if evidence:
         parts.append("\n# SUPPORTING EVIDENCE CHUNKS")
         for chunk in evidence:
-            parts.append(f"\n## [{chunk['source_type']}] {chunk['path']}\n{chunk['content'][:800]}")
+            parts.append(f"\n## [{chunk['file_provenance']}] {chunk['file_full_path']}\n{chunk['chunk_text'][:800]}")
 
     return "\n".join(parts)[:_MAX_SYNTHESIS_CHARS]
 
@@ -114,11 +114,15 @@ async def query_repository_context(
             artifact_types=artifact_types,
             limit=_depth_artifact_limit(depth),
         )
-        evidence_chunks = await evidence_repo.search_by_embedding(
-            pool,
-            question_emb,
-            limit=_depth_evidence_limit(depth),
-        )
+        doc_build_id = await evidence_repo.get_latest_build_with_data(pool)
+        evidence_chunks = []
+        if doc_build_id is not None:
+            evidence_chunks = await evidence_repo.search_by_embedding(
+                pool,
+                question_emb,
+                doc_build_id,
+                limit=_depth_evidence_limit(depth),
+            )
 
         if not artifacts:
             return {

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from app.code_evidence.scanner import _walk_python_files, scan_repo
+from app.build.scanner import _walk_python_files, scan_repo
 
 
 # ---------------------------------------------------------------------------

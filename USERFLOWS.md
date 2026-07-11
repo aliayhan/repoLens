@@ -28,9 +28,9 @@ what it answers weakly, and why.
 The repository is ingested, analysed, and distilled into typed knowledge artifacts:
 
 ```
-Source code + docs
-    → evidence chunker          (splits files into overlapping chunks)
-    → LLM planner (GPT-4o)      (synthesises chunks into typed artifacts)
+Docs           → chunked, LLM-classified           → evidence_document_chunks
+Source code    → indexed whole-file, LLM-classified → evidence_source_code
+    → LLM repo summary + planner (GPT-4o)
     → typed artifacts            FEATURE · ARCHITECTURE · FLOW · REPO_SUMMARY
     → Postgres + pgvector        (artifacts stored with embeddings)
 ```
@@ -144,12 +144,16 @@ Before you can query anything, the repository has to be ingested. This section
 explains what happens to a file between "it exists on disk" and "it can be retrieved
 by a natural language question."
 
-### Step 1 — Chunk the text
+### Step 1 — Chunk the text (docs only)
+
+Chunking applies to documentation. Source code is never chunked — each file is
+indexed as a single whole-file row, since splitting a class or function mid-way
+discards the imports/signatures an LLM needs to classify it correctly.
 
 **Chunk size: 1500 characters, overlap: 200 characters** (configurable in `.env`).
 
-That is roughly 1–2 substantial paragraphs of prose, or 30–50 lines of code. Not
-one sentence, not a whole file.
+That is roughly 1–2 substantial paragraphs of prose. Not one sentence, not a
+whole file.
 
 The chunker tries to cut at meaningful boundaries in this priority order:
 
@@ -163,39 +167,39 @@ the next. This ensures a sentence straddling a boundary is not orphaned — both
 neighbouring chunks have enough context to be meaningful when retrieved independently.
 
 **Markdown gets special treatment:** the file is first split on headings (`##`, `###`),
-and the current heading is prepended to every chunk as `[Section Name]\n...`. This is
-why evidence links look like `usage.md::Incoming Email` — that section label was
-stamped at chunk time, not inferred later.
+and the current heading is prepended to every chunk's text as `[Section Name]\n...`.
+The heading is part of the chunk content the LLM reads — it is not stored as a
+separate field on the row.
 
-### Step 2 — Attach metadata
+### Step 2 — Classify and attach metadata
 
-No LLM decides the metadata. It is set deterministically in code at ingestion time.
+Doc chunks and source files live in **separate tables** with different schemas —
+not one table split by a type flag. Some metadata is deterministic (filesystem-derived);
+some is LLM-classified.
 
-**For docs:**
-
-| Field | Value | Set by |
-|---|---|---|
-| `source_type` | `"doc"` | hardcoded |
-| `provenance_class` | `"HUMAN_AUTHORED_DOC"` | hardcoded |
-| `path` | relative file path | filesystem |
-| `metadata.file` | filename | filesystem |
-
-**For code:**
+**For docs (`evidence_document_chunks`):**
 
 | Field | Value | Set by |
 |---|---|---|
-| `source_type` | `"code"` | hardcoded |
-| `provenance_class` | `"PRIMARY_EVIDENCE"` | hardcoded |
-| `path` | relative file path | filesystem |
-| `metadata.label` | `entry_point` / `persistence` / `integration` / `representative` | scanner heuristics |
-| `metadata.chunk_index` | 0, 1, 2… | chunker |
+| `file_provenance` | e.g. `"Markdown Document"` | deterministic (file suffix) |
+| `chunk_no` / `chunk_total` | position within file | deterministic (chunker) |
+| `model_main_responsibilities`, `model_keywords` | what this chunk covers | **LLM-classified** |
 
-The `label` on code chunks tells the LLM what architectural role that file plays —
-stamped at ingestion time, not guessed at query time.
+**For source files (`evidence_source_code`):**
 
-There is also one special chunk: a `__repo_structure__` entry — a text summary of the
-top-level folder and file structure of the whole repo, stored as a single
-`DERIVED_FACT` chunk so the LLM always has a map of the project layout.
+| Field | Value | Set by |
+|---|---|---|
+| `source_code_type` / `source_code_subtype` | e.g. `"Controller"`, `"Service"` | **LLM-classified** |
+| `model_summary` | what the file does and why | **LLM-classified** |
+| `source_code_imports` / `source_code_symbols` | dependencies, top-level definitions | **LLM-classified** |
+
+Both classification passes run through a guardrail: schema validation → content
+validation → retry with a corrective prompt. Items that exhaust retries are written
+to `rejected_evidence` rather than silently skipped.
+
+The repository's folder structure (top-level layout, package names) is never stored
+as a chunk — it is generated on-the-fly from the filesystem whenever the repo
+summary (Phase B1) needs it.
 
 ### Step 3 — Vectorise (embed)
 
@@ -224,18 +228,23 @@ The chunks closest in vector space to your question surface first. "Closest" mea
 ### The full picture
 
 ```
-File on disk
-    → parse text          (markdown / PDF / plain text / Python source)
+Doc file on disk
+    → parse text          (markdown / PDF / plain text)
     → chunk               (1500 chars, paragraph-aware, 200-char overlap)
-    → stamp metadata      (source_type, provenance_class, path, label)
+    → LLM classify        (keywords, responsibilities — retried on failure)
     → embed               (text-embedding-3-small → 1536 floats)
-    → store               (Postgres + pgvector)
+    → store               (evidence_document_chunks)
+
+Source file on disk
+    → LLM classify whole file  (type, summary, imports, symbols)
+    → embed                    (summary + keywords + type)
+    → store                    (evidence_source_code)
 
 Query time:
     Your question
     → embed               (same model)
-    → cosine search       (pgvector <=> operator)
-    → top-N chunks returned as evidence context
+    → cosine search       (pgvector <=> operator, scoped to latest successful build)
+    → top-N rows returned as evidence context
 ```
 
 The LLM plays no role in chunking or metadata assignment. It only enters later —

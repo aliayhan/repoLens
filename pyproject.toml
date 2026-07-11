@@ -12,6 +12,7 @@ dependencies = [
     "pydantic-settings>=2.0.0",
     "mcp[cli]>=1.6.0",
     "tenacity>=8.2.0",
+    "tiktoken>=0.7.0",
     "pytest>=8.0.0",
     "pytest-bdd>=7.1.0",
     "pytest-asyncio>=0.23.0",
