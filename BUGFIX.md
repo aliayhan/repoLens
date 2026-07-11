@@ -1,28 +1,34 @@
 # Bug & Design Findings
 
-## BUG-1: Representative files never populated for `src/`-rooted repos
+## (done) BUG-1: Representative files never populated for `src/`-rooted repos
 
-**File:** `app/code_evidence/scanner.py:96-98`
+**File:** ~~`app/code_evidence/scanner.py:96-98`~~
 
 The depth check `len(rel.parts) <= 3` is too shallow for repos where all code lives under `src/`. The shallowest possible file (`src/module/file.py`) is already depth 3, meaning anything one level deeper is silently dropped. For paperless-ngx, `representative_files` is always empty.
 
 **Secondary issue:** `summary_text()` does not print `representative_files` at all, which masked the problem.
 
+**Resolution:** the depth-heuristic scanner (Phase A2) was replaced entirely by Phase A3 (`app/build/source_evidence/`), which indexes every source file with no depth cutoff. The heuristic is now architecturally irrelevant.
+
 ---
 
-## BUG-2: `__repo_structure__` not guaranteed to surface in B1 evidence retrieval
+## (done) BUG-2: `__repo_structure__` not guaranteed to surface in B1 evidence retrieval
 
-**File:** `app/build/repo_summary.py:71-79`
+**File:** ~~`app/build/repo_summary.py:71-79`~~
 
 The structure snapshot competes for one of the top 20 code chunk slots via cosine search. Against a query like `"repository overview architecture capabilities features flows"`, documentation chunks score higher and may crowd it out entirely. It should be fetched explicitly by path rather than relying on ranking.
 
+**Resolution:** `__repo_structure__` is no longer stored in the DB at all. `app/build/repo_summary.py` now calls `scan_repo()` directly and generates the structure section on-the-fly, guaranteeing it is always present in the B1 prompt.
+
 ---
 
-## BUG-3: Stale phase label in `repo_summary.py`
+## (done) BUG-3: Stale phase label in `repo_summary.py`
 
 **File:** `app/build/repo_summary.py:2`
 
 Module docstring says `Phase B2` but the pipeline (`pipeline.py:100`) correctly calls it Phase B1.
+
+**Resolution:** docstring corrected to `Phase B1 — Repo Summary LLM pass.`
 
 ---
 
